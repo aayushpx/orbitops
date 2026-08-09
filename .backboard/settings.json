@@ -1,8 +1,0 @@
-{
-	"permissions": {
-		"allow": [
-			"fetch_url",
-			"apply_patch"
-		]
-	}
-}
