@@ -4,7 +4,7 @@ OrbitOps is a compact mission-operations simulator with telemetry, event injecti
 
 ## Demo
 
-<video controls width="100%" src="demo.mp4"></video>
+[<video controls width="100%" src="demo.mp4"></video>](https://github.com/user-attachments/assets/23ba9332-00bb-4fde-98c0-9bf19defc092)
 
 ## Run
 
