@@ -1,0 +1,193 @@
+import { ApprovalStatus, MissionControlCore, Risk, backboardWorkflowNotes } from "./mission-core.js";
+
+const core = new MissionControlCore();
+const app = document.querySelector("#app");
+
+const eventButtons = [
+  ["orbital_drift", "Orbital drift"],
+  ["solar_flare", "Solar flare"],
+  ["thermal_spike", "Thermal spike"],
+  ["communications_dropout", "Comms dropout"],
+  ["reaction_wheel", "Reaction wheel"],
+  ["power_bus_overload", "Power overload"],
+];
+
+function statusClass(value) {
+  const normalized = String(value).toLowerCase();
+  if (["nominal", "online", "standard"].includes(normalized)) return "ok";
+  if (["pending", "approved", "high", "unstable", "degraded", "jitter", "hot", "overload", "drifting"].includes(normalized)) return "warn";
+  if (["rejected", "failed", "shutdown", "secondary bus offline"].includes(normalized)) return "danger";
+  return "ok";
+}
+
+function metricCard(label, value, unit, percent, variant = "ok") {
+  const pct = Math.max(0, Math.min(100, percent));
+  return `
+    <article class="metric-card ${variant}">
+      <div class="metric-top"><span>${label}</span><strong>${value}${unit ?? ""}</strong></div>
+      <div class="gauge"><span style="width:${pct}%"></span></div>
+    </article>`;
+}
+
+function statusPill(label, value) {
+  return `<div class="status-row"><span>${label}</span><b class="pill ${statusClass(value)}">${value}</b></div>`;
+}
+
+function renderApprovalPanel(approval) {
+  if (!approval) {
+    return `
+      <section class="panel approval empty">
+        <div class="panel-title">Approval Gate</div>
+        <div class="empty-state">No pending high-risk operation. OrbitOps can only execute mission-critical tools after Mission Control approval.</div>
+      </section>`;
+  }
+  const action = approval.action;
+  return `
+    <section class="panel approval hot">
+      <div class="approval-border">
+        <p class="overline">MISSION CONTROL — APPROVAL REQUIRED</p>
+        <h2>${action.title}</h2>
+        <div class="approval-grid">
+          <span>Action</span><strong>${action.title}</strong>
+          <span>Tool</span><strong>${action.tool}</strong>
+          ${action.args.deltaV ? `<span>ΔV</span><strong>${action.args.deltaV} m/s</strong>` : ""}
+          ${action.args.fuelCost ? `<span>Fuel cost</span><strong>${action.args.fuelCost}%</strong>` : ""}
+          ${action.args.altitudeCorrection ? `<span>Expected result</span><strong>+${action.args.altitudeCorrection} km altitude</strong>` : ""}
+          ${action.args.downtimeMinutes ? `<span>Downtime</span><strong>${action.args.downtimeMinutes} minutes</strong>` : ""}
+          ${action.args.expectedThermalReduction ? `<span>Thermal reduction</span><strong>${action.args.expectedThermalReduction}%</strong>` : ""}
+          <span>Risk</span><strong>${action.risk}</strong>
+          <span>Reason</span><strong>${action.reason}</strong>
+          <span>Impact</span><strong>${action.impact}</strong>
+        </div>
+        <div class="approval-actions">
+          <button class="approve" data-approve="${approval.id}">Approve</button>
+          <button class="reject" data-reject="${approval.id}">Reject</button>
+        </div>
+      </div>
+    </section>`;
+}
+
+function render(snapshot) {
+  const { state, timeline, auditLog, agentActivity, approvals, agentStatus } = snapshot;
+  const pendingApproval = approvals.find((approval) => approval.status === ApprovalStatus.PENDING);
+  const latestApproval = approvals[0];
+
+  app.innerHTML = `
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="overline">Global Hack Week: Agents</p>
+          <h1>OrbitOps</h1>
+          <p>Autonomous mission operations with a human in command.</p>
+        </div>
+        <div class="mission-badge">
+          <span>${state.mission}</span>
+          <strong>MISSION DAY ${state.missionDay}</strong>
+          <em class="pill ${pendingApproval ? "danger" : "ok"}">${pendingApproval ? "APPROVAL HOLD" : "AUTONOMOUS"}</em>
+        </div>
+      </header>
+
+      <section class="control-strip">
+        <button data-demo>Run deterministic HITL demo</button>
+        <button data-cycle>Autonomous agent cycle</button>
+        <button data-reset>Reset mission</button>
+        <div class="event-buttons">
+          ${eventButtons.map(([type, label]) => `<button class="ghost" data-event="${type}">${label}</button>`).join("")}
+        </div>
+      </section>
+
+      <section class="grid top-grid">
+        <section class="panel telemetry">
+          <div class="panel-title">Spacecraft Telemetry</div>
+          <div class="metric-grid">
+            ${metricCard("Battery", state.battery, "%", state.battery, state.battery < 30 ? "danger" : state.battery < 55 ? "warn" : "ok")}
+            ${metricCard("Fuel", state.fuel.toFixed(1), "%", state.fuel, state.fuel < 25 ? "danger" : "ok")}
+            ${metricCard("Temperature", state.temperature, "°C", (state.temperature / 60) * 100, state.temperature > 42 ? "danger" : state.temperature > 34 ? "warn" : "ok")}
+            ${metricCard("Altitude", state.altitude, " km", ((state.altitude - 380) / 80) * 100, Math.abs(state.altitude - state.targetAltitude) > 8 ? "danger" : "ok")}
+            ${metricCard("Solar Output", state.solarOutput.toFixed(1), " kW", (state.solarOutput / 6) * 100, state.solarOutput < 3 ? "warn" : "ok")}
+            ${metricCard("Health", state.health, "%", state.health, state.health < 75 ? "danger" : state.health < 90 ? "warn" : "ok")}
+          </div>
+          <div class="status-grid">
+            ${statusPill("Communications", state.communications)}
+            ${statusPill("Power System", state.powerSystem)}
+            ${statusPill("Propulsion", state.propulsion)}
+            ${statusPill("Payload", state.payload)}
+            ${statusPill("Attitude", state.attitude)}
+            ${statusPill("Monitoring", state.monitoringFrequency)}
+          </div>
+        </section>
+
+        ${renderApprovalPanel(pendingApproval)}
+      </section>
+
+      <section class="grid mid-grid">
+        <section class="panel agent">
+          <div class="panel-title">OrbitOps Agent Activity</div>
+          <div class="agent-status ${pendingApproval ? "blocked" : ""}">
+            <span class="orb"></span>
+            <div><strong>OrbitOps</strong><p>${agentStatus}</p></div>
+          </div>
+          <ul class="activity-list">
+            ${agentActivity.slice(0, 8).map((item) => `<li class="${item.state}"><span>${item.state === "blocked" ? "!" : "✓"}</span>${item.label}<small>${item.time}</small></li>`).join("")}
+          </ul>
+        </section>
+
+        <section class="panel timeline">
+          <div class="panel-title">Mission Timeline</div>
+          <ol>
+            ${timeline.slice(0, 11).map((item) => `<li class="${item.severity}"><time>${item.time}</time><span>${item.event}</span></li>`).join("")}
+          </ol>
+        </section>
+
+        <section class="panel architecture">
+          <div class="panel-title">Enforced Workflow</div>
+          <div class="flow">
+            <span>OrbitOps Agent</span><b>→</b><span>Proposed Tool Call</span><b>→</b><span>Risk Classifier</span><b>→</b><span class="low">LOW/MED execute</span><span class="high">HIGH approval gate</span>
+          </div>
+          <p>${backboardWorkflowNotes.integration}</p>
+          <div class="risk-table">
+            <div><b>LOW</b><span>Telemetry, diagnostics, reports</span></div>
+            <div><b>MEDIUM</b><span>Explain and record autonomous execution</span></div>
+            <div><b>HIGH</b><span>Blocked until approval record is APPROVED</span></div>
+          </div>
+          ${latestApproval ? `<p class="latest">Latest approval state: <b class="pill ${statusClass(latestApproval.status)}">${latestApproval.status}</b></p>` : ""}
+        </section>
+      </section>
+
+      <section class="panel audit">
+        <div class="panel-title">Mission Audit Log</div>
+        <table>
+          <thead><tr><th>Time</th><th>Event</th><th>Reason</th><th>Action</th><th>Risk</th><th>Approval</th><th>Result</th></tr></thead>
+          <tbody>
+            ${auditLog.slice(0, 12).map((entry) => `
+              <tr>
+                <td>${entry.timestamp}</td>
+                <td>${entry.event}</td>
+                <td>${entry.reasoning}</td>
+                <td>${entry.proposedAction}</td>
+                <td><span class="pill ${entry.risk === Risk.HIGH ? "danger" : entry.risk === Risk.MEDIUM ? "warn" : "ok"}">${entry.risk}</span></td>
+                <td>${entry.approvalStatus}</td>
+                <td>${entry.result}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+      </section>
+    </main>`;
+}
+
+app.addEventListener("click", (event) => {
+  const target = event.target.closest("button");
+  if (!target) return;
+  if (target.matches("[data-demo]")) core.startDemoScenario();
+  if (target.matches("[data-cycle]")) core.autonomousCycle();
+  if (target.matches("[data-reset]")) core.reset();
+  if (target.dataset.event) {
+    core.generateEvent(target.dataset.event);
+    core.autonomousCycle();
+  }
+  if (target.dataset.approve) core.approve(target.dataset.approve);
+  if (target.dataset.reject) core.reject(target.dataset.reject);
+});
+
+core.addEventListener("change", (event) => render(event.detail));
+render(core.snapshot());

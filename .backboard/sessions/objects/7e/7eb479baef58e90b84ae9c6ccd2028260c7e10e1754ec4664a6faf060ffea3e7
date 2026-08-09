@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { ApprovalStatus, MissionControlCore, Risk, classifyTool } from "../src/mission-core.js";
+
+const core = new MissionControlCore();
+
+assert.equal(classifyTool("get_telemetry"), Risk.LOW);
+assert.equal(classifyTool("adjust_power"), Risk.MEDIUM);
+assert.equal(classifyTool("execute_orbital_burn"), Risk.HIGH);
+
+assert.throws(
+  () => core.runAgentTool({ tool: "execute_orbital_burn", args: { deltaV: 2.8 }, summary: "illegal direct burn" }),
+  /direct high-risk execution/,
+);
+
+core.generateEvent("orbital_drift");
+core.autonomousCycle();
+const pending = core.approvals[0];
+assert.equal(pending.status, ApprovalStatus.PENDING);
+assert.equal(core.state.altitude, 409, "burn must not execute while approval is pending");
+
+assert.throws(() => core.executeApproved(pending.id), /not APPROVED/);
+assert.equal(core.state.altitude, 409, "burn must remain blocked without approval");
+
+core.reject(pending.id);
+assert.equal(pending.status, ApprovalStatus.REJECTED);
+assert.equal(core.state.altitude, 409, "rejected burn must not execute");
+assert.equal(core.state.monitoringFrequency, "HIGH", "agent should propose safe fallback after rejection");
+
+core.reset();
+core.generateEvent("orbital_drift");
+core.autonomousCycle();
+const approved = core.approvals[0];
+core.approve(approved.id);
+assert.equal(approved.status, ApprovalStatus.EXECUTED);
+assert.equal(core.state.altitude, 421, "approved exact burn should restore altitude");
+assert.equal(core.state.fuel.toFixed(1), "57.8", "approved exact burn should consume proposed fuel");
+
+console.log("approval-gate tests passed");

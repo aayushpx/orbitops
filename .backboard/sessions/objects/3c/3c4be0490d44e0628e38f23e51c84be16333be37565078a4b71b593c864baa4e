@@ -1,0 +1,18 @@
+{
+  "name": "orbitops",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Autonomous mission operations with a human in command.",
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 4173",
+    "test": "node tests/approval-gate.test.js"
+  },
+  "keywords": [
+    "human-in-the-loop",
+    "agents",
+    "mission-control",
+    "backboard"
+  ],
+  "license": "MIT"
+}
